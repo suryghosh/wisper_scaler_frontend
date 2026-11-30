@@ -1,0 +1,15 @@
+.git
+.env
+.env.*
+!.env.example
+.output
+.nitro
+.tanstack
+.wrangler
+node_modules
+models
+backend_and_agents/.venv
+backend_and_agents/.env
+backend_and_agents/data
+backend_and_agents/build
+backend_and_agents/.pytest_cache

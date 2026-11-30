@@ -81,6 +81,7 @@ def create_app(settings: Settings | None = None, provider=None) -> FastAPI:
         return {
             "status": "ok",
             "provider": settings.provider,
+            "ai_key_configured": bool(settings.gemini_key or settings.groq_key),
             "simulated": True,
             "fallback_provider": "groq" if settings.provider == "gemini" and settings.groq_key else None,
             "stt_ready": voice.stt_ready() if voice else stt_mode != "disabled",

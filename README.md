@@ -56,16 +56,38 @@ Citizen Browser (http://localhost:8080)
 │   ├── app/                    # main.py, config.py, models.py, storage.py, stt.py, voice.py, agents.py
 │   ├── docs/                   # Backend design & voice pipeline docs
 │   ├── scripts/                # Optional Linux whisper-server / Pocket TTS launch scripts
-│   └── tests/                  # Pytest suite + WAV audio fixtures
-├── models/                     # Local Whisper STT model weights (excluded from Git; download below)
+│   ├── tests/                  # Pytest suite + WAV audio fixtures
+│   └── Dockerfile              # FastAPI backend container image
+├── models/                     # Local Whisper STT model weights (excluded from Git; optional)
 │   └── ggml/ggml-large-v3-code-switch-q5_0-mixed.bin
+├── docker-compose.yml          # Single-command full-stack launch (frontend :3000 + backend)
+├── Dockerfile                  # Production frontend SSR + /api proxy container image
+├── .env.example                # Optional root environment template (not required to start)
 ├── vite.config.ts              # Vite config + /api proxy to http://127.0.0.1:8000
 └── package.json
 ```
 
 ---
 
-## Prerequisites
+## Quick Start with Docker (Recommended)
+
+Start the entire full-stack application (`frontend` + `backend`) with a single command — **no `.env` file or secret API keys are required**:
+
+```bash
+git clone https://github.com/suryghosh/wisper_scaler_frontend.git
+cd wisper_scaler_frontend
+docker compose up --build
+```
+
+Once running, open **http://localhost:3000/** in your browser to see the main JanVaani screen:
+
+- All `/api/*` requests from `http://localhost:3000` are proxied internally by the production frontend server (`src/server.ts`) to the FastAPI backend container (`http://backend:8000`).
+- No OpenAI, Gemini, or Groq keys are needed (`AI_PROVIDER=mock` by default). The header status badge clearly displays `AI key not set (local mode)` while running local deterministic routing and SQLite persistence.
+- Optional configuration variables are documented in [`.env.example`](.env.example).
+
+---
+
+## Prerequisites (Manual Local Setup)
 
 - **Node.js** `20+` (tested with `v22.23.0`) and **npm**
 - **Python** `3.11+` (tested with `3.12.3`) and **[uv](https://docs.astral.sh/uv/)** (or `pip`)

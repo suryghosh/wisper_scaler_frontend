@@ -171,9 +171,7 @@ function Index() {
           <span className="mock-badge">
             <span className="status-dot" />
             {backend.online
-              ? backend.sttReady
-                ? "Backend: FastAPI + Whisper STT"
-                : "Backend: FastAPI Connected"
+              ? `${backend.sttReady ? "Backend: FastAPI + Whisper STT" : "Backend: FastAPI Connected"}${backend.aiKeyConfigured ? "" : " · AI key not set (local mode)"}`
               : "Storage: Browser DB (IndexedDB)"}
           </span>
           <Button

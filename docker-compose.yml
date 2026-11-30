@@ -1,0 +1,50 @@
+services:
+  backend:
+    build:
+      context: ./backend_and_agents
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_PATH: ${DATABASE_PATH:-/app/backend_and_agents/data/civic.sqlite3}
+      AI_PROVIDER: ${AI_PROVIDER:-mock}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-20b}
+      OPERATOR_API_KEY: ${OPERATOR_API_KEY:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:8080}
+      STT_MODEL_PATH: ${STT_MODEL_PATH:-}
+      STT_THREADS: ${STT_THREADS:-4}
+      WHISPER_URL: ${WHISPER_URL:-}
+      POCKET_TTS_URL: ${POCKET_TTS_URL:-}
+      SEED_DEMO: ${SEED_DEMO:-false}
+    volumes:
+      - civic_data:/app/backend_and_agents/data
+      - ./models:/app/models:ro
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      HOST: 0.0.0.0
+      BACKEND_URL: http://backend:8000
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  civic_data:

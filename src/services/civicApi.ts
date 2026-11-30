@@ -15,6 +15,7 @@ export interface BackendInfo {
   sttMode: string;
   sttModel: string | null;
   provider: string;
+  aiKeyConfigured: boolean;
 }
 
 export type GrievanceStatus =
@@ -187,6 +188,7 @@ let backendInfo: BackendInfo = {
   sttMode: "disabled",
   sttModel: null,
   provider: "browser",
+  aiKeyConfigured: false,
 };
 
 class BackendOfflineError extends Error {
@@ -263,6 +265,7 @@ export async function checkBackendHealth(): Promise<BackendInfo> {
     const data = await apiRequest<{
       status: string;
       provider?: string;
+      ai_key_configured?: boolean;
       stt_ready?: boolean;
       stt_mode?: string;
       stt_model?: string | null;
@@ -273,6 +276,7 @@ export async function checkBackendHealth(): Promise<BackendInfo> {
       sttMode: data.stt_mode ?? "disabled",
       sttModel: data.stt_model ?? null,
       provider: data.provider ?? "mock",
+      aiKeyConfigured: Boolean(data.ai_key_configured),
     };
     setBackendInfo(info);
     return info;
@@ -283,6 +287,7 @@ export async function checkBackendHealth(): Promise<BackendInfo> {
       sttMode: "disabled",
       sttModel: null,
       provider: "browser",
+      aiKeyConfigured: false,
     };
     setBackendInfo(offline);
     return offline;
