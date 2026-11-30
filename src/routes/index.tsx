@@ -38,8 +38,13 @@ import {
 } from "@/components/civic/citizen";
 import { OfficialPortal } from "@/components/civic/official";
 import { CivicArt } from "@/components/civic/common";
-import { useCitizenAuth, useGrievances, useOfficerAuth } from "@/hooks/use-civic";
-import { initialsFor, logoutCitizen, stopSpeech } from "@/services/civicApi";
+import { useBackendStatus, useCitizenAuth, useGrievances, useOfficerAuth } from "@/hooks/use-civic";
+import {
+  initialsFor,
+  logoutCitizenAsync,
+  refreshGrievancesFromBackend,
+  stopSpeech,
+} from "@/services/civicApi";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -74,6 +79,7 @@ function Index() {
   const grievances = useGrievances();
   const citizen = useCitizenAuth();
   const officer = useOfficerAuth();
+  const backend = useBackendStatus();
   const citizenGrievances = citizen ? grievances.filter((g) => g.citizenId === citizen.id) : [];
   const report = useRef<HTMLDivElement>(null);
   const track = useRef<HTMLDivElement>(null);
@@ -106,6 +112,7 @@ function Index() {
   const changeRole = (value: "citizen" | "official") => {
     stopSpeech();
     setRole(value);
+    void refreshGrievancesFromBackend(value);
   };
   const navigatePanel = (value: "report" | "track") => {
     setRole("citizen");
@@ -163,7 +170,11 @@ function Index() {
         <div className="header-right">
           <span className="mock-badge">
             <span className="status-dot" />
-            Storage: Browser DB (IndexedDB)
+            {backend.online
+              ? backend.sttReady
+                ? "Backend: FastAPI + Whisper STT"
+                : "Backend: FastAPI Connected"
+              : "Storage: Browser DB (IndexedDB)"}
           </span>
           <Button
             variant="ghost"
@@ -306,7 +317,7 @@ function Index() {
                   reportCount={citizenGrievances.length}
                   onLogout={() => {
                     stopSpeech();
-                    logoutCitizen();
+                    void logoutCitizenAsync();
                   }}
                 />
                 <div className="citizen-settings">

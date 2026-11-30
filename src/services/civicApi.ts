@@ -7,6 +7,15 @@ import {
   STORE_SESSIONS,
   STORE_USERS,
 } from "./civicDb";
+import { blobToWav16k } from "../lib/wav";
+
+export interface BackendInfo {
+  online: boolean;
+  sttReady: boolean;
+  sttMode: string;
+  sttModel: string | null;
+  provider: string;
+}
 
 export type GrievanceStatus =
   | "Registered"
@@ -156,12 +165,129 @@ export const demoPresets = [
   },
 ];
 
-const STORE = "janvaani-grievances-v1";
+const STORE = "janvaani-grievances-v2";
+const LEGACY_STORE = "janvaani-grievances-v1";
 const USERS_STORE = "janvaani-users-v1";
 const CITIZEN = "janvaani-citizen-v1";
 const OFFICER = "janvaani-officer-v1";
+const CITIZEN_TOKEN = "janvaani-citizen-token-v1";
+const OFFICER_TOKEN = "janvaani-officer-token-v1";
 const CHANGE = "janvaani:change";
 const AUTH_CHANGE = "janvaani:auth";
+const BACKEND_CHANGE = "janvaani:backend";
+
+const API_BASE =
+  (typeof import.meta !== "undefined"
+    ? (import.meta.env?.["VITE_API_BASE_URL"] as string | undefined)?.trim().replace(/\/+$/, "")
+    : undefined) || "/api";
+
+let backendInfo: BackendInfo = {
+  online: false,
+  sttReady: false,
+  sttMode: "disabled",
+  sttModel: null,
+  provider: "browser",
+};
+
+class BackendOfflineError extends Error {
+  constructor(message = "Backend service unavailable") {
+    super(message);
+  }
+}
+
+function isTestRuntime(): boolean {
+  return (
+    typeof import.meta !== "undefined" &&
+    (import.meta.env?.["MODE"] === "test" || Boolean(import.meta.env?.["VITEST"]))
+  );
+}
+
+function setBackendInfo(next: BackendInfo) {
+  backendInfo = next;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(BACKEND_CHANGE));
+  }
+}
+
+export function getBackendInfo(): BackendInfo {
+  return backendInfo;
+}
+
+export function isBackendSttReady(): boolean {
+  return backendInfo.online && backendInfo.sttReady;
+}
+
+export function subscribeBackendStatus(callback: () => void) {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener(BACKEND_CHANGE, callback);
+  return () => window.removeEventListener(BACKEND_CHANGE, callback);
+}
+
+async function apiRequest<T>(
+  path: string,
+  init: RequestInit = {},
+  token?: string | null,
+): Promise<T> {
+  if (typeof window === "undefined" || typeof fetch !== "function" || isTestRuntime()) {
+    throw new BackendOfflineError();
+  }
+  const headers = new Headers(init.headers);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  } catch {
+    throw new BackendOfflineError();
+  }
+  if (response.status >= 502 && response.status <= 504) {
+    throw new BackendOfflineError();
+  }
+  if (!response.ok) {
+    let message = `Request failed (${response.status})`;
+    try {
+      const data = (await response.json()) as { detail?: unknown };
+      if (typeof data.detail === "string") message = data.detail;
+      else if (data.detail && typeof data.detail === "object" && "message" in data.detail) {
+        message = String((data.detail as { message: unknown }).message);
+      }
+    } catch {
+      /* Use HTTP status message. */
+    }
+    throw new Error(message);
+  }
+  return (await response.json()) as T;
+}
+
+export async function checkBackendHealth(): Promise<BackendInfo> {
+  try {
+    const data = await apiRequest<{
+      status: string;
+      provider?: string;
+      stt_ready?: boolean;
+      stt_mode?: string;
+      stt_model?: string | null;
+    }>("/health");
+    const info: BackendInfo = {
+      online: data.status === "ok",
+      sttReady: Boolean(data.stt_ready),
+      sttMode: data.stt_mode ?? "disabled",
+      sttModel: data.stt_model ?? null,
+      provider: data.provider ?? "mock",
+    };
+    setBackendInfo(info);
+    return info;
+  } catch {
+    const offline: BackendInfo = {
+      online: false,
+      sttReady: false,
+      sttMode: "disabled",
+      sttModel: null,
+      provider: "browser",
+    };
+    setBackendInfo(offline);
+    return offline;
+  }
+}
 
 const sessions = new Map<
   string,
@@ -462,6 +588,7 @@ function migrateLegacyGrievances(rows: Grievance[]): { rows: Grievance[]; change
 
 function read(): Grievance[] {
   if (typeof window === "undefined") return [];
+  window.localStorage.removeItem(LEGACY_STORE);
   const stored = window.localStorage.getItem(STORE);
   if (stored) {
     try {
@@ -477,7 +604,7 @@ function read(): Grievance[] {
       /* Reset invalid prototype data. */
     }
   }
-  const rows = seedGrievances();
+  const rows: Grievance[] = [];
   window.localStorage.setItem(STORE, JSON.stringify(rows));
   return rows;
 }
@@ -719,8 +846,241 @@ export function logoutCitizen() {
   if (typeof window === "undefined") return;
   localMutationsOccurred = true;
   window.localStorage.removeItem(CITIZEN);
+  window.localStorage.removeItem(CITIZEN_TOKEN);
   window.dispatchEvent(new Event(AUTH_CHANGE));
   void idbDelete(STORE_SESSIONS, "citizen");
+}
+
+function mergeScopedGrievances(
+  incoming: Grievance[],
+  scope: { role: "citizen"; citizenId: string } | { role: "admin"; department: string },
+) {
+  const existing = read();
+  const inScope = (g: Grievance) =>
+    scope.role === "citizen"
+      ? g.citizenId === scope.citizenId
+      : scope.department === departments[0] || g.department === scope.department;
+  const preserved = existing.filter((g) => !inScope(g));
+  const incomingIds = new Set(incoming.map((g) => g.trackingId));
+  const merged = [...incoming, ...preserved.filter((g) => !incomingIds.has(g.trackingId))];
+  merged.sort((a, b) => (b.submittedAt > a.submittedAt ? 1 : -1));
+  write(merged);
+}
+
+export async function refreshGrievancesFromBackend(
+  preferredRole?: "citizen" | "official",
+): Promise<boolean> {
+  if (typeof window === "undefined" || isTestRuntime()) return false;
+  const citizen = getCitizenUser();
+  const officer = getDepartmentOfficer();
+  const citizenToken = window.localStorage.getItem(CITIZEN_TOKEN);
+  const officerToken = window.localStorage.getItem(OFFICER_TOKEN);
+
+  const tryCitizen = async () => {
+    if (!citizen || !citizenToken) return false;
+    const data = await apiRequest<{ grievances: Grievance[] }>("/v1/grievances", {}, citizenToken);
+    mergeScopedGrievances(data.grievances, { role: "citizen", citizenId: citizen.id });
+    return true;
+  };
+  const tryOfficer = async () => {
+    if (!officer || !officerToken) return false;
+    const data = await apiRequest<{ grievances: Grievance[] }>("/v1/grievances", {}, officerToken);
+    mergeScopedGrievances(data.grievances, { role: "admin", department: officer.department });
+    return true;
+  };
+
+  try {
+    if (preferredRole === "official") {
+      if (await tryOfficer()) return true;
+      return await tryCitizen();
+    }
+    if (preferredRole === "citizen") {
+      if (await tryCitizen()) return true;
+      return await tryOfficer();
+    }
+    const [okOfficer, okCitizen] = await Promise.all([
+      tryOfficer().catch(() => false),
+      tryCitizen().catch(() => false),
+    ]);
+    return okOfficer || okCitizen;
+  } catch {
+    return false;
+  }
+}
+
+function persistCitizenSession(session: CitizenUser, token?: string) {
+  localMutationsOccurred = true;
+  window.localStorage.setItem(CITIZEN, JSON.stringify(session));
+  if (token) window.localStorage.setItem(CITIZEN_TOKEN, token);
+  window.dispatchEvent(new Event(AUTH_CHANGE));
+  void idbPut<SessionRecord>(STORE_SESSIONS, { key: "citizen", user: session });
+}
+
+function persistOfficerSession(officer: DepartmentUser, token?: string) {
+  localMutationsOccurred = true;
+  window.localStorage.setItem(OFFICER, JSON.stringify(officer));
+  if (token) window.localStorage.setItem(OFFICER_TOKEN, token);
+  window.dispatchEvent(new Event(AUTH_CHANGE));
+  void idbPut<SessionRecord>(STORE_SESSIONS, { key: "officer", user: officer });
+}
+
+export async function registerCitizenAsync(payload: RegisterCitizenPayload): Promise<CitizenUser> {
+  try {
+    const data = await apiRequest<{ user: CitizenUser; access_token: string }>(
+      "/v1/auth/register",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      },
+    );
+    persistCitizenSession(data.user, data.access_token);
+    await refreshGrievancesFromBackend("citizen");
+    return data.user;
+  } catch (error) {
+    if (error instanceof BackendOfflineError) return registerCitizen(payload);
+    throw error;
+  }
+}
+
+export async function loginCitizenAsync(
+  identifier: string,
+  password: string,
+): Promise<CitizenUser> {
+  try {
+    const data = await apiRequest<{ user: CitizenUser; access_token: string }>("/v1/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role: "citizen", identifier, password }),
+    });
+    persistCitizenSession(data.user, data.access_token);
+    await refreshGrievancesFromBackend("citizen");
+    return data.user;
+  } catch (error) {
+    if (error instanceof BackendOfflineError) return loginCitizen(identifier, password);
+    throw error;
+  }
+}
+
+export async function loginDemoCitizenAsync(citizenId = "CIT-001"): Promise<CitizenUser> {
+  const demo = readUsers().find((u) => u.role === "citizen" && u.id === citizenId);
+  if (!demo) throw new Error("Demo citizen account not found.");
+  return loginCitizenAsync(demo.identifier, demo.password);
+}
+
+export async function logoutCitizenAsync(): Promise<void> {
+  const token = typeof window !== "undefined" ? window.localStorage.getItem(CITIZEN_TOKEN) : null;
+  logoutCitizen();
+  if (token) {
+    await apiRequest("/v1/auth/logout", { method: "POST" }, token).catch(() => undefined);
+  }
+}
+
+export async function loginDepartmentOfficerAsync(
+  department: string,
+  officerId: string,
+  password: string,
+): Promise<DepartmentUser> {
+  try {
+    const data = await apiRequest<{ user: DepartmentUser; access_token: string }>(
+      "/v1/auth/login",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role: "admin", department, identifier: officerId, password }),
+      },
+    );
+    persistOfficerSession(data.user, data.access_token);
+    await refreshGrievancesFromBackend("official");
+    return data.user;
+  } catch (error) {
+    if (error instanceof BackendOfflineError) {
+      return loginDepartmentOfficer(department, officerId, password);
+    }
+    throw error;
+  }
+}
+
+export async function loginDemoDepartmentOfficerAsync(department: string): Promise<DepartmentUser> {
+  const admin = readUsers().find((u) => u.role === "admin" && u.department === department);
+  if (!admin) throw new Error("Demo department admin account not found.");
+  return loginDepartmentOfficerAsync(department, admin.identifier, admin.password);
+}
+
+export async function logoutDepartmentOfficerAsync(): Promise<void> {
+  const token = typeof window !== "undefined" ? window.localStorage.getItem(OFFICER_TOKEN) : null;
+  logoutDepartmentOfficer();
+  if (token) {
+    await apiRequest("/v1/auth/logout", { method: "POST" }, token).catch(() => undefined);
+  }
+}
+
+export async function createGrievanceAsync(payload: CreateGrievancePayload): Promise<Grievance> {
+  if (payload.confirmed !== true) {
+    throw new Error("Explicit citizen confirmation is required before registration.");
+  }
+  const token = typeof window !== "undefined" ? window.localStorage.getItem(CITIZEN_TOKEN) : null;
+  if (!token) {
+    return createGrievance(payload);
+  }
+  try {
+    const grievance = await apiRequest<Grievance>(
+      "/v1/grievances",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fields: payload.fields,
+          transcript: payload.transcript,
+          translation: payload.translation,
+          language: payload.language,
+          confidence: payload.confidence,
+          confirmed: payload.confirmed,
+        }),
+      },
+      token,
+    );
+    const existing = read().filter((g) => g.trackingId !== grievance.trackingId);
+    write([grievance, ...existing]);
+    return grievance;
+  } catch (error) {
+    if (error instanceof BackendOfflineError) return createGrievance(payload);
+    throw error;
+  }
+}
+
+export async function updateGrievanceStatusAsync(
+  trackingId: string,
+  update: { status: GrievanceStatus; remark: string; officerName: string; officerId?: string },
+): Promise<Grievance> {
+  const token = typeof window !== "undefined" ? window.localStorage.getItem(OFFICER_TOKEN) : null;
+  if (!token) {
+    return updateGrievanceStatus(trackingId, update);
+  }
+  try {
+    const updated = await apiRequest<Grievance>(
+      `/v1/grievances/${encodeURIComponent(trackingId)}/status`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: update.status,
+          remark: update.remark,
+          officerName: update.officerName,
+        }),
+      },
+      token,
+    );
+    const rows = read();
+    const index = rows.findIndex((g) => g.trackingId === trackingId);
+    if (index >= 0) rows[index] = updated;
+    else rows.unshift(updated);
+    write(rows);
+    return updated;
+  } catch (error) {
+    if (error instanceof BackendOfflineError) return updateGrievanceStatus(trackingId, update);
+    throw error;
+  }
 }
 
 export function getGrievances(filters: GrievanceFilters = {}): Grievance[] {
@@ -872,6 +1232,7 @@ export function logoutDepartmentOfficer() {
   if (typeof window === "undefined") return;
   localMutationsOccurred = true;
   window.localStorage.removeItem(OFFICER);
+  window.localStorage.removeItem(OFFICER_TOKEN);
   window.dispatchEvent(new Event(AUTH_CHANGE));
   void idbDelete(STORE_SESSIONS, "officer");
 }
@@ -1044,9 +1405,30 @@ export function clearAgentSession(sessionId: string) {
 }
 
 export async function transcribeAudio(
-  _audioBlob: Blob,
-): Promise<{ text: string; simulated: boolean }> {
-  return { text: "", simulated: true };
+  audioBlob: Blob,
+  language: "auto" | "en" | "ta" | "ml" | "hi" = "auto",
+): Promise<{ text: string; simulated: boolean; model?: string }> {
+  try {
+    const wavBlob = audioBlob.type === "audio/wav" ? audioBlob : await blobToWav16k(audioBlob);
+    const result = await apiRequest<{ text: string; model?: string }>(
+      `/v1/stt/transcribe?language=${encodeURIComponent(language)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "audio/wav" },
+        body: wavBlob,
+      },
+    );
+    return {
+      text: result.text.trim(),
+      simulated: false,
+      ...(result.model !== undefined && { model: result.model }),
+    };
+  } catch (error) {
+    if (error instanceof BackendOfflineError) {
+      return { text: "", simulated: true };
+    }
+    throw error;
+  }
 }
 
 export function speakText(

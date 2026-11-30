@@ -1,5 +1,5 @@
 const DB_NAME = "janvaani-db";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export const STORE_USERS = "users";
 export const STORE_GRIEVANCES = "grievances";
@@ -18,8 +18,9 @@ function openDatabase(): Promise<IDBDatabase | null> {
   dbPromise = new Promise((resolve) => {
     try {
       const request = window.indexedDB.open(DB_NAME, DB_VERSION);
-      request.onupgradeneeded = () => {
+      request.onupgradeneeded = (event) => {
         const db = request.result;
+        const tx = request.transaction;
         if (!db.objectStoreNames.contains(STORE_USERS)) {
           const users = db.createObjectStore(STORE_USERS, { keyPath: "id" });
           users.createIndex("by_role", "role", { unique: false });
@@ -32,6 +33,8 @@ function openDatabase(): Promise<IDBDatabase | null> {
           grievances.createIndex("by_department", "department", { unique: false });
           grievances.createIndex("by_status", "status", { unique: false });
           grievances.createIndex("by_submittedAt", "submittedAt", { unique: false });
+        } else if (event.oldVersion < 2 && tx) {
+          tx.objectStore(STORE_GRIEVANCES).clear();
         }
         if (!db.objectStoreNames.contains(STORE_SESSIONS)) {
           db.createObjectStore(STORE_SESSIONS, { keyPath: "key" });

@@ -1,0 +1,11 @@
+.venv/
+/build/whisper-cpu/
+/build/stt/
+/build/tts/
+__pycache__/
+.pytest_cache/
+.env
+README.md
+data/
+*.sqlite3*
+*.egg-info/

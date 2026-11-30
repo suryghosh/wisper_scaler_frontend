@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { encodeWav16k, encodeWav16kBuffer } from "@/lib/wav";
 import {
   clearAgentSession,
   createGrievance,
@@ -40,19 +41,18 @@ beforeEach(() => {
   clearAgentSession("test");
 });
 describe("JanVaani prototype rules", () => {
-  it("seeds exactly six realistic grievances across the three code-mixed languages", () => {
-    const rows = getGrievances();
-    expect(rows).toHaveLength(6);
-    expect(rows.filter((row) => row.language === "Tamil + English")).toHaveLength(2);
-    expect(rows.filter((row) => row.language === "Malayalam + English")).toHaveLength(2);
-    expect(rows.filter((row) => row.language === "Hindi + English")).toHaveLength(2);
-    expect(rows[0]?.transcript).toBe("எங்க streetல இரண்டு நாளா drainage overflow ஆகுது.");
+  it("starts with zero complaints while keeping user and admin accounts intact", () => {
+    expect(getGrievances()).toHaveLength(0);
+    const citizen = loginCitizen("meera@citizen.demo", "citizen123");
+    expect(citizen.id).toBe("CIT-001");
+    const admin = loginDepartmentOfficer("All Departments - Admin", "ADMIN-001", "admin123");
+    expect(admin.officerId).toBe("ADMIN-001");
   });
   it("strictly blocks registration without explicit confirmation", () => {
     expect(() => createGrievance({ ...payload, confirmed: false })).toThrow(
       "Explicit citizen confirmation",
     );
-    expect(getGrievances()).toHaveLength(6);
+    expect(getGrievances()).toHaveLength(0);
   });
   it("requires complete location and duration before registration", () => {
     expect(() =>
@@ -72,7 +72,7 @@ describe("JanVaani prototype rules", () => {
     expect(details.fields.category).toBe("Drainage overflow");
     expect(details.fields.location).toBe("Anna Nagar, Chennai");
     expect(details.step).toBe(4);
-    expect(getGrievances()).toHaveLength(6);
+    expect(getGrievances()).toHaveLength(0);
   });
   it("routes Malayalam street lights to Electricity Board", () => {
     const turn = sendAgentTurn("test", demoPresets[1]?.text ?? "");
@@ -127,17 +127,26 @@ describe("JanVaani prototype rules", () => {
     });
     createGrievance(payload);
     expect(notifications).toBe(1);
-    window.dispatchEvent(new StorageEvent("storage", { key: "janvaani-grievances-v1" }));
+    window.dispatchEvent(new StorageEvent("storage", { key: "janvaani-grievances-v2" }));
     expect(notifications).toBe(2);
     unsubscribe();
     createGrievance(payload);
     expect(notifications).toBe(2);
   });
   it("scopes department queries while admin can read all reports", () => {
+    createGrievance(payload);
+    createGrievance({
+      ...payload,
+      fields: {
+        ...payload.fields,
+        category: "Street light",
+        department: "Electricity Board",
+      },
+    });
     const officer = loginDepartmentOfficer("Electricity Board", "ELC-001", "elc123");
     expect(officer.name).toBe("Priya Menon");
     expect(getGrievances({ department: officer.department })).toHaveLength(1);
-    expect(getGrievances({ department: "All Departments - Admin" })).toHaveLength(6);
+    expect(getGrievances({ department: "All Departments - Admin" })).toHaveLength(2);
   });
   it("validates department admin credentials per department in the database", () => {
     expect(() => loginDepartmentOfficer("Electricity Board", "SAN-001", "san123")).toThrow(
@@ -177,7 +186,7 @@ describe("JanVaani prototype rules", () => {
     expect(grievance.citizenId).toBe("CIT-004");
     expect(grievance.citizenName).toBe("Deepa R");
     expect(getGrievances({ citizenId: "CIT-004" })).toHaveLength(1);
-    expect(getGrievances({ citizenId: "CIT-001" })).toHaveLength(2);
+    expect(getGrievances({ citizenId: "CIT-001" })).toHaveLength(0);
 
     const officer = loginDepartmentOfficer("Municipal Sanitation", "SAN-001", "san123");
     updateGrievanceStatus(grievance.trackingId, {
@@ -239,7 +248,7 @@ describe("JanVaani prototype rules", () => {
     const admin = loginDepartmentOfficer("All Departments - Admin", "ADMIN-001", "admin123");
     const adminIds = getGrievances({ department: admin.department }).map((g) => g.trackingId);
     expect(adminIds).toEqual(expect.arrayContaining([c1.trackingId, c2.trackingId, c3.trackingId]));
-    expect(adminIds).toHaveLength(9);
+    expect(adminIds).toHaveLength(3);
 
     const elec = loginDepartmentOfficer("Electricity Board", "ELC-001", "elc123");
     const elecIds = getGrievances({ department: elec.department }).map((g) => g.trackingId);
@@ -254,15 +263,40 @@ describe("JanVaani prototype rules", () => {
     expect(roadsIds).not.toContain(c2.trackingId);
   });
   it("migrates legacy grievance records missing citizenId and clears legacy pre-DB sessions", () => {
-    const legacyRows = getGrievances().map(
-      ({ citizenId: _cid, citizenName: _cname, ...rest }) => rest,
-    );
-    window.localStorage.setItem("janvaani-grievances-v1", JSON.stringify(legacyRows));
+    const legacyRow = {
+      ...payload.fields,
+      trackingId: "CIV-2026-4821",
+      transcript: payload.transcript,
+      translation: payload.translation,
+      language: payload.language,
+      confidence: 96,
+      status: "In Progress",
+      submittedAt: "2026-11-29T08:30:00Z",
+      audit: [],
+      verified: false,
+    };
+    window.localStorage.setItem("janvaani-grievances-v2", JSON.stringify([legacyRow]));
     window.localStorage.setItem(
       "janvaani-officer-v1",
       JSON.stringify({ officerId: "DEMO-001", name: "Ananya Sharma", department: "Roads & PWD" }),
     );
-    expect(getGrievances({ citizenId: "CIT-001" })).toHaveLength(2);
+    expect(getGrievances({ citizenId: "CIT-001" })).toHaveLength(1);
     expect(getDepartmentOfficer()).toBeNull();
+  });
+  it("encodes 16 kHz mono 16-bit PCM WAV headers compatible with backend STT", () => {
+    const samples = new Float32Array([0, 0.5, -0.5, 0]);
+    const wav = encodeWav16k(samples);
+    const buffer = encodeWav16kBuffer(samples);
+    const view = new DataView(buffer);
+    const ascii = (offset: number, len: number) =>
+      String.fromCharCode(...new Uint8Array(view.buffer, offset, len));
+    expect(wav.type).toBe("audio/wav");
+    expect(ascii(0, 4)).toBe("RIFF");
+    expect(ascii(8, 4)).toBe("WAVE");
+    expect(view.getUint16(20, true)).toBe(1);
+    expect(view.getUint16(22, true)).toBe(1);
+    expect(view.getUint32(24, true)).toBe(16_000);
+    expect(view.getUint16(34, true)).toBe(16);
+    expect(view.getUint32(40, true)).toBe(8);
   });
 });

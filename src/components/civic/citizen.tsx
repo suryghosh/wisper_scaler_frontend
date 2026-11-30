@@ -34,16 +34,16 @@ import { useVoice } from "@/hooks/use-voice";
 import { AudioButton, CategoryIcon, Detail, play, StatusTrack, UrgencyPill } from "./common";
 import {
   clearAgentSession,
-  createGrievance,
+  createGrievanceAsync,
   demoPresets,
   departments,
   emptyFields,
   formatTime,
   getDemoCitizenAccounts,
   initialsFor,
-  loginCitizen,
-  loginDemoCitizen,
-  registerCitizen,
+  loginCitizenAsync,
+  loginDemoCitizenAsync,
+  registerCitizenAsync,
   sendAgentTurn,
   stopSpeech,
   type CitizenUser,
@@ -100,14 +100,14 @@ export function CitizenAuth() {
   const [error, setError] = useState("");
   const demoCitizens = getDemoCitizenAccounts();
 
-  const submit = (event: React.FormEvent) => {
+  const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     try {
       if (mode === "login") {
-        const user = loginCitizen(identifier, password);
+        const user = await loginCitizenAsync(identifier, password);
         toast.success(`Welcome back, ${user.name}`);
       } else {
-        const user = registerCitizen({ name, identifier, password, ward });
+        const user = await registerCitizenAsync({ name, identifier, password, ward });
         toast.success(`Account created for ${user.name}`);
       }
       setError("");
@@ -117,9 +117,9 @@ export function CitizenAuth() {
     }
   };
 
-  const quickLogin = (citizenId: string) => {
+  const quickLogin = async (citizenId: string) => {
     try {
-      const user = loginDemoCitizen(citizenId);
+      const user = await loginDemoCitizenAsync(citizenId);
       setError("");
       toast.success(`Signed in as ${user.name}`);
     } catch (err) {
@@ -342,9 +342,9 @@ export function VoiceHub({
     voice.stop();
     stopSpeech();
   };
-  const register = (details = fields) => {
+  const register = async (details = fields) => {
     try {
-      const grievance = createGrievance({
+      const grievance = await createGrievanceAsync({
         fields: details,
         language,
         confidence,
@@ -359,7 +359,7 @@ export function VoiceHub({
       setEditing(false);
       voice.stop();
       play(
-        `Your grievance is registered in prototype mode. Your Tracking ID is ${grievance.trackingId.split("").join(" ")}.`,
+        `Your grievance is registered. Your Tracking ID is ${grievance.trackingId.split("").join(" ")}.`,
         language,
       );
       toast.success("Grievance registered", { description: grievance.trackingId });
@@ -887,11 +887,13 @@ export function GrievanceTracker({
         ) : (
           <div className="empty-state">
             <Search />
-            <p>No grievances match “{search}”.</p>
-            <Button variant="ghost" onClick={() => setSearch("")}>
-              <RefreshCw />
-              Show all grievances
-            </Button>
+            <p>{search ? `No grievances match “${search}”.` : "No grievances filed yet."}</p>
+            {search && (
+              <Button variant="ghost" onClick={() => setSearch("")}>
+                <RefreshCw />
+                Show all grievances
+              </Button>
+            )}
           </div>
         )}
       </div>

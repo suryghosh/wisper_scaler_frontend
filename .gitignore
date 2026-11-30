@@ -20,6 +20,15 @@ dist-ssr
 .wrangler/
 .dev.vars
 
+# Backend & Model artifacts
+models/
+backend_and_agents/.venv/
+backend_and_agents/data/
+backend_and_agents/build/
+backend_and_agents/.pytest_cache/
+backend_and_agents/**/__pycache__/
+backend_and_agents/.env
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

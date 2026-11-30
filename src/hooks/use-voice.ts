@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { transcribeAudio } from "@/services/civicApi";
+import { isBackendSttReady, transcribeAudio } from "@/services/civicApi";
 
 interface RecognitionEvent {
   results: {
@@ -100,10 +100,62 @@ export function useVoice(onTranscript: (text: string) => void) {
       } catch {
         setNotice("Audio visualization is simulated on this browser.");
       }
+
+      const preferWhisperBackend = isBackendSttReady() && typeof MediaRecorder !== "undefined";
       const Constructor =
         (window as SpeechWindow).SpeechRecognition ??
         (window as SpeechWindow).webkitSpeechRecognition;
-      if (Constructor) {
+
+      if (preferWhisperBackend || !Constructor) {
+        if (typeof MediaRecorder !== "undefined") {
+          const chunks: Blob[] = [];
+          const instance = new MediaRecorder(media);
+          recorder.current = instance;
+          instance.ondataavailable = (event) => {
+            if (event.data.size) chunks.push(event.data);
+          };
+          instance.onstop = () => {
+            if (!chunks.length) return;
+            if (isBackendSttReady()) {
+              setNotice("Transcribing with Whisper STT…");
+            }
+            const blob = new Blob(chunks, { type: instance.mimeType || "audio/webm" });
+            void transcribeAudio(blob)
+              .then((result) => {
+                if (!alive.current) return;
+                if (result.text) {
+                  setNotice("");
+                  callback.current(result.text);
+                } else if (result.simulated) {
+                  setNotice(
+                    "Recording captured. Start the backend STT server or choose a demo sample / type your message.",
+                  );
+                } else {
+                  setNotice("No speech detected in the recording. Please try speaking again.");
+                }
+              })
+              .catch((err) => {
+                if (!alive.current) return;
+                setNotice(
+                  err instanceof Error
+                    ? err.message
+                    : "Speech transcription failed. Try a demo sample or type below.",
+                );
+              });
+          };
+          instance.start();
+          if (isBackendSttReady()) {
+            setNotice("Recording for Whisper STT. Tap stop when finished speaking.");
+          } else {
+            setNotice(
+              "Speech recognition is unavailable. Recording only; use a demo sample or text for the simulated conversation.",
+            );
+          }
+        } else {
+          setNotice("Live transcription is unavailable. Use a demo sample or type below.");
+          stop();
+        }
+      } else {
         const instance = new Constructor();
         recognition.current = instance;
         instance.lang = navigator.language || "en-IN";
@@ -126,30 +178,6 @@ export function useVoice(onTranscript: (text: string) => void) {
         };
         instance.onend = () => stop();
         instance.start();
-      } else if (typeof MediaRecorder !== "undefined") {
-        const chunks: Blob[] = [];
-        const instance = new MediaRecorder(media);
-        recorder.current = instance;
-        instance.ondataavailable = (event) => {
-          if (event.data.size) chunks.push(event.data);
-        };
-        instance.onstop = () => {
-          void transcribeAudio(new Blob(chunks, { type: instance.mimeType })).then((result) => {
-            if (!alive.current) return;
-            if (result.text) callback.current(result.text);
-            else
-              setNotice(
-                "Recording captured. Transcription is not available here; choose a demo sample or type your message.",
-              );
-          });
-        };
-        instance.start();
-        setNotice(
-          "Speech recognition is unavailable. Recording only; use a demo sample or text for the simulated conversation.",
-        );
-      } else {
-        setNotice("Live transcription is unavailable. Use a demo sample or type below.");
-        stop();
       }
     } catch {
       if (alive.current) {

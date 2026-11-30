@@ -1,11 +1,16 @@
 import { useEffect, useState } from "react";
 import {
+  checkBackendHealth,
+  getBackendInfo,
   getCitizenUser,
   getDepartmentOfficer,
   getGrievances,
   hydrateDatabase,
+  refreshGrievancesFromBackend,
   subscribeAuth,
+  subscribeBackendStatus,
   subscribeGrievances,
+  type BackendInfo,
   type CitizenUser,
   type DepartmentUser,
   type Grievance,
@@ -16,7 +21,7 @@ export function useGrievances() {
   useEffect(() => {
     const refresh = () => setGrievances(getGrievances());
     refresh();
-    void hydrateDatabase();
+    void hydrateDatabase().then(() => refreshGrievancesFromBackend());
     return subscribeGrievances(refresh);
   }, []);
   return grievances;
@@ -42,4 +47,13 @@ export function useOfficerAuth() {
     return subscribeAuth(refresh);
   }, []);
   return officer;
+}
+
+export function useBackendStatus() {
+  const [status, setStatus] = useState<BackendInfo>(() => getBackendInfo());
+  useEffect(() => {
+    void checkBackendHealth();
+    return subscribeBackendStatus(() => setStatus(getBackendInfo()));
+  }, []);
+  return status;
 }

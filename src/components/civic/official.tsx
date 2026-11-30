@@ -45,12 +45,12 @@ import {
   formatTime,
   getDepartmentDemoCredentials,
   initialsFor,
-  loginDemoDepartmentOfficer,
-  loginDepartmentOfficer,
-  logoutDepartmentOfficer,
+  loginDemoDepartmentOfficerAsync,
+  loginDepartmentOfficerAsync,
+  logoutDepartmentOfficerAsync,
   statuses,
   stopSpeech,
-  updateGrievanceStatus,
+  updateGrievanceStatusAsync,
   type DepartmentUser,
   type Grievance,
   type GrievanceStatus,
@@ -69,12 +69,12 @@ export function OfficialPortal({ grievances }: { grievances: Grievance[] }) {
   const [language, setLanguage] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const demoCreds = getDepartmentDemoCredentials(department);
-  const signIn = (demo = false) => {
+  const signIn = async (demo = false) => {
     try {
       if (demo) {
-        loginDemoDepartmentOfficer(department);
+        await loginDemoDepartmentOfficerAsync(department);
       } else {
-        loginDepartmentOfficer(department, officerId, password);
+        await loginDepartmentOfficerAsync(department, officerId, password);
       }
       setLoginError("");
       setPassword("");
@@ -217,7 +217,7 @@ export function OfficialPortal({ grievances }: { grievances: Grievance[] }) {
           className="logout"
           variant="ghost"
           onClick={() => {
-            logoutDepartmentOfficer();
+            void logoutDepartmentOfficerAsync();
             setSelectedId(null);
             setSearch("");
             setStatus("");
@@ -497,18 +497,24 @@ export function OfficialPortal({ grievances }: { grievances: Grievance[] }) {
         {filtered.length === 0 && (
           <div className="empty-state">
             <Search />
-            <p>No grievances match these filters.</p>
-            <Button
-              variant="ghost"
-              onClick={() => {
-                setSearch("");
-                setStatus("");
-                setUrgency("");
-                setLanguage("");
-              }}
-            >
-              Clear filters
-            </Button>
+            <p>
+              {scoped.length === 0
+                ? "No grievances filed yet."
+                : "No grievances match these filters."}
+            </p>
+            {scoped.length > 0 && (
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setSearch("");
+                  setStatus("");
+                  setUrgency("");
+                  setLanguage("");
+                }}
+              >
+                Clear filters
+              </Button>
+            )}
           </div>
         )}
         <div className="tracker-footer">
@@ -572,9 +578,9 @@ function ReviewDrawer({
       setProgress(100);
     });
   };
-  const save = () => {
+  const save = async () => {
     try {
-      updateGrievanceStatus(g.trackingId, {
+      await updateGrievanceStatusAsync(g.trackingId, {
         status,
         remark,
         officerName: officer.name,
@@ -582,7 +588,7 @@ function ReviewDrawer({
       });
       setRemark("");
       toast.success("Status saved. Citizen tracker updated.", {
-        description: "Synced to browser database.",
+        description: "Synced across backend & browser database.",
       });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Unable to save update.");
