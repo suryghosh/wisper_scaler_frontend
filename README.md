@@ -4,6 +4,12 @@
 
 ---
 
+## Demo Video
+
+Watch the walkthrough on YouTube: [https://youtu.be/J-Lxw28GF5w](https://youtu.be/J-Lxw28GF5w)
+
+---
+
 ## Key Capabilities
 
 - **Citizen Portal (`src/components/civic/citizen.tsx`)**
